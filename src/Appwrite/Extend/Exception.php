@@ -279,6 +279,9 @@ class Exception extends \Exception
     public const string COLUMN_INDEX_INVALID = 'column_index_invalid';
     public const string COLUMN_INDEX_DEPENDENCY = 'column_index_dependency';
 
+    /** Resource Delete Conflict */
+    public const string RESOURCE_DELETE_CONFLICT = 'resource_delete_conflict';
+
     /** Transactions */
     public const string TRANSACTION_NOT_FOUND = 'transaction_not_found';
     public const string TRANSACTION_ALREADY_EXISTS = 'transaction_already_exists';
@@ -405,6 +408,7 @@ class Exception extends \Exception
     protected bool $publish;
     private array $ctas = [];
     private ?string $view = null;
+    private array $context = [];
 
     public function __construct(
         string $type = Exception::GENERAL_UNKNOWN,
@@ -490,5 +494,19 @@ class Exception extends \Exception
     public function getView(): ?string
     {
         return $this->view;
+    }
+
+    public function setContext(string $key, mixed $value): self
+    {
+        $this->context[$key] = $value;
+        return $this;
+    }
+
+    public function getContext(?string $key = null): mixed
+    {
+        if ($key === null) {
+            return $this->context;
+        }
+        return $this->context[$key] ?? null;
     }
 }

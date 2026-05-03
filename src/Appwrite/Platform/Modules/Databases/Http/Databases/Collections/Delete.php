@@ -5,6 +5,7 @@ namespace Appwrite\Platform\Modules\Databases\Http\Databases\Collections;
 use Appwrite\Event\Database as EventDatabase;
 use Appwrite\Event\Event;
 use Appwrite\Extend\Exception;
+use Appwrite\Functions\DependencyChecker;
 use Appwrite\SDK\AuthType;
 use Appwrite\SDK\ContentType;
 use Appwrite\SDK\Deprecated;
@@ -12,9 +13,11 @@ use Appwrite\SDK\Method;
 use Appwrite\SDK\Response as SDKResponse;
 use Appwrite\Utopia\Response as UtopiaResponse;
 use Utopia\Database\Database;
+use Utopia\Database\Document;
 use Utopia\Database\Validator\Authorization;
 use Utopia\Database\Validator\UID;
 use Utopia\Http\Adapter\Swoole\Response as SwooleResponse;
+use Utopia\Validator\Boolean;
 
 class Delete extends Action
 {
@@ -60,16 +63,18 @@ class Delete extends Action
             ))
             ->param('databaseId', '', fn (Database $dbForProject) => new UID($dbForProject->getAdapter()->getMaxUIDLength()), 'Database ID.', false, ['dbForProject'])
             ->param('collectionId', '', fn (Database $dbForProject) => new UID($dbForProject->getAdapter()->getMaxUIDLength()), 'Collection ID.', false, ['dbForProject'])
+            ->param('force', false, new Boolean(), 'Force deletion even if there are functions subscribed to events from this collection.', true)
             ->inject('response')
             ->inject('dbForProject')
             ->inject('getDatabasesDB')
             ->inject('queueForDatabase')
             ->inject('queueForEvents')
             ->inject('authorization')
+            ->inject('project')
             ->callback($this->action(...));
     }
 
-    public function action(string $databaseId, string $collectionId, UtopiaResponse $response, Database $dbForProject, callable $getDatabasesDB, EventDatabase $queueForDatabase, Event $queueForEvents, Authorization $authorization): void
+    public function action(string $databaseId, string $collectionId, bool $force, UtopiaResponse $response, Database $dbForProject, callable $getDatabasesDB, EventDatabase $queueForDatabase, Event $queueForEvents, Authorization $authorization, Document $project): void
     {
         $database = $authorization->skip(fn () => $dbForProject->getDocument('databases', $databaseId));
         if ($database->isEmpty()) {
@@ -79,6 +84,42 @@ class Delete extends Action
         $collection = $dbForProject->getDocument('database_' . $database->getSequence(), $collectionId);
         if ($collection->isEmpty()) {
             throw new Exception($this->getNotFoundException(), params: [$collectionId]);
+        }
+
+        $dependencyChecker = new DependencyChecker();
+        if ($this->isCollectionsAPI()) {
+            $dependencies = $dependencyChecker->checkCollectionDeletionDependencies(
+                databaseId: $databaseId,
+                collectionId: $collectionId,
+                dbForProject: $dbForProject,
+                database: $database
+            );
+        } else {
+            $dependencies = $dependencyChecker->checkTableDeletionDependencies(
+                databaseId: $databaseId,
+                tableId: $collectionId,
+                dbForProject: $dbForProject,
+                database: $database
+            );
+        }
+
+        if ($dependencies['hasDependencies'] && !$force) {
+            $projectId = $project->getId();
+            $region = $project->getAttribute('region', 'default');
+
+            $exception = new Exception(Exception::RESOURCE_DELETE_CONFLICT);
+            $exception->setContext('functions', $dependencies['functions']);
+
+            foreach ($dependencies['functions'] as $function) {
+                $functionId = $function['id'];
+                $functionUrl = "/console/project-{$region}-{$projectId}/functions/function-{$functionId}";
+                $exception->addCTA(
+                    label: 'View Function: ' . ($function['name'] ?: $functionId),
+                    url: $functionUrl
+                );
+            }
+
+            throw $exception;
         }
 
         if (!$dbForProject->deleteDocument('database_' . $database->getSequence(), $collectionId)) {
