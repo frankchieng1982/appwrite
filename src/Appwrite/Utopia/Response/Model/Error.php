@@ -34,6 +34,28 @@ class Error extends Model
                 'default' => '',
                 'example' => '1.0',
             ])
+            ->addRule('ctas', [
+                'type' => self::TYPE_STRING,
+                'description' => 'Call-to-action buttons for the error.',
+                'default' => [],
+                'example' => [
+                    ['label' => 'View Function: My Function', 'url' => '/console/project-default-myProject/functions/function-myFunction']
+                ],
+                'array' => true,
+                'optional' => true,
+            ])
+            ->addRule('context', [
+                'type' => self::TYPE_STRING,
+                'description' => 'Additional context data for the error.',
+                'default' => [],
+                'example' => [
+                    'functions' => [
+                        ['id' => 'myFunction', 'name' => 'My Function', 'events' => ['buckets.myBucket.delete']]
+                    ]
+                ],
+                'array' => true,
+                'optional' => true,
+            ])
         ;
     }
 
