@@ -2,6 +2,10 @@
 
 namespace Appwrite\Platform\Modules\Databases\Http\TablesDB\Tables;
 
+use Appwrite\Event\Database as EventDatabase;
+use Appwrite\Event\Event;
+use Appwrite\Extend\Exception;
+use Appwrite\Functions\DependencyChecker;
 use Appwrite\Platform\Modules\Databases\Http\Databases\Collections\Delete as CollectionDelete;
 use Appwrite\SDK\AuthType;
 use Appwrite\SDK\ContentType;
@@ -9,8 +13,10 @@ use Appwrite\SDK\Method;
 use Appwrite\SDK\Response as SDKResponse;
 use Appwrite\Utopia\Response as UtopiaResponse;
 use Utopia\Database\Database;
+use Utopia\Database\Validator\Authorization;
 use Utopia\Database\Validator\UID;
 use Utopia\Http\Adapter\Swoole\Response as SwooleResponse;
+use Utopia\Validator\Boolean;
 
 class Delete extends CollectionDelete
 {
@@ -52,6 +58,7 @@ class Delete extends CollectionDelete
             ))
             ->param('databaseId', '', fn (Database $dbForProject) => new UID($dbForProject->getAdapter()->getMaxUIDLength()), 'Database ID.', false, ['dbForProject'])
             ->param('tableId', '', fn (Database $dbForProject) => new UID($dbForProject->getAdapter()->getMaxUIDLength()), 'Table ID.', false, ['dbForProject'])
+            ->param('force', false, new Boolean(), 'Force deletion even if there are functions subscribed to events from this table.', true)
             ->inject('response')
             ->inject('dbForProject')
             ->inject('getDatabasesDB')
@@ -59,5 +66,61 @@ class Delete extends CollectionDelete
             ->inject('queueForEvents')
             ->inject('authorization')
             ->callback($this->action(...));
+    }
+
+    public function action(string $databaseId, string $tableId, bool $force, UtopiaResponse $response, Database $dbForProject, callable $getDatabasesDB, EventDatabase $queueForDatabase, Event $queueForEvents, Authorization $authorization): void
+    {
+        $database = $authorization->skip(fn () => $dbForProject->getDocument('databases', $databaseId));
+        if ($database->isEmpty()) {
+            throw new Exception(Exception::DATABASE_NOT_FOUND, params: [$databaseId]);
+        }
+
+        $table = $dbForProject->getDocument('database_' . $database->getSequence(), $tableId);
+        if ($table->isEmpty()) {
+            throw new Exception($this->getNotFoundException(), params: [$tableId]);
+        }
+
+        $dependencyChecker = new DependencyChecker();
+        $dependencies = $dependencyChecker->checkTableDeletionDependencies(
+            databaseId: $databaseId,
+            tableId: $tableId,
+            dbForProject: $dbForProject,
+            database: $database
+        );
+
+        if ($dependencies['hasDependencies'] && !$force) {
+            $exception = new Exception(Exception::RESOURCE_DELETE_CONFLICT);
+            $exception->setContext('functions', $dependencies['functions']);
+
+            foreach ($dependencies['functions'] as $function) {
+                $exception->addCTA(
+                    label: 'View Function: ' . ($function['name'] ?: $function['id']),
+                    url: '/functions/' . $function['id']
+                );
+            }
+
+            throw $exception;
+        }
+
+        if (!$dbForProject->deleteDocument('database_' . $database->getSequence(), $tableId)) {
+            $type = $this->getContext();
+            throw new Exception(Exception::GENERAL_SERVER_ERROR, "Failed to remove $type from DB");
+        }
+
+        $dbForDatabases = $getDatabasesDB($database);
+        $dbForDatabases->purgeCachedCollection('database_' . $database->getSequence() . '_collection_' . $table->getSequence());
+
+        $queueForDatabase
+            ->setType(DATABASE_TYPE_DELETE_COLLECTION)
+            ->setDatabase($database)
+            ->setTable($table);
+
+        $queueForEvents
+            ->setParam('databaseId', $databaseId)
+            ->setContext('database', $database)
+            ->setParam($this->getEventsParamKey(), $table->getId())
+            ->setPayload($response->output($table, $this->getResponseModel()));
+
+        $response->noContent();
     }
 }
