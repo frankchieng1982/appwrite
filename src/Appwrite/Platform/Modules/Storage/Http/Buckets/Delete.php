@@ -12,6 +12,7 @@ use Appwrite\SDK\Method;
 use Appwrite\SDK\Response as SDKResponse;
 use Appwrite\Utopia\Response;
 use Utopia\Database\Database;
+use Utopia\Database\Document;
 use Utopia\Database\Validator\UID;
 use Utopia\Platform\Action;
 use Utopia\Platform\Scope\HTTP;
@@ -58,6 +59,7 @@ class Delete extends Action
             ->inject('dbForProject')
             ->inject('queueForDeletes')
             ->inject('queueForEvents')
+            ->inject('project')
             ->callback($this->action(...));
     }
 
@@ -67,7 +69,8 @@ class Delete extends Action
         Response $response,
         Database $dbForProject,
         DeleteEvent $queueForDeletes,
-        Event $queueForEvents
+        Event $queueForEvents,
+        Document $project
     ) {
         $bucket = $dbForProject->getDocument('buckets', $bucketId);
 
@@ -79,13 +82,18 @@ class Delete extends Action
         $dependencies = $dependencyChecker->checkBucketDeletionDependencies($bucketId, $dbForProject);
 
         if ($dependencies['hasDependencies'] && !$force) {
+            $projectId = $project->getId();
+            $region = $project->getAttribute('region', 'default');
+
             $exception = new Exception(Exception::RESOURCE_DELETE_CONFLICT);
             $exception->setContext('functions', $dependencies['functions']);
 
             foreach ($dependencies['functions'] as $function) {
+                $functionId = $function['id'];
+                $functionUrl = "/console/project-{$region}-{$projectId}/functions/function-{$functionId}";
                 $exception->addCTA(
-                    label: 'View Function: ' . ($function['name'] ?: $function['id']),
-                    url: '/functions/' . $function['id']
+                    label: 'View Function: ' . ($function['name'] ?: $functionId),
+                    url: $functionUrl
                 );
             }
 

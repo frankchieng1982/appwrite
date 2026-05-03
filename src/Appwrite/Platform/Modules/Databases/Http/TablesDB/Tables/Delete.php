@@ -13,6 +13,7 @@ use Appwrite\SDK\Method;
 use Appwrite\SDK\Response as SDKResponse;
 use Appwrite\Utopia\Response as UtopiaResponse;
 use Utopia\Database\Database;
+use Utopia\Database\Document;
 use Utopia\Database\Validator\Authorization;
 use Utopia\Database\Validator\UID;
 use Utopia\Http\Adapter\Swoole\Response as SwooleResponse;
@@ -65,10 +66,11 @@ class Delete extends CollectionDelete
             ->inject('queueForDatabase')
             ->inject('queueForEvents')
             ->inject('authorization')
+            ->inject('project')
             ->callback($this->action(...));
     }
 
-    public function action(string $databaseId, string $tableId, bool $force, UtopiaResponse $response, Database $dbForProject, callable $getDatabasesDB, EventDatabase $queueForDatabase, Event $queueForEvents, Authorization $authorization): void
+    public function action(string $databaseId, string $tableId, bool $force, UtopiaResponse $response, Database $dbForProject, callable $getDatabasesDB, EventDatabase $queueForDatabase, Event $queueForEvents, Authorization $authorization, Document $project): void
     {
         $database = $authorization->skip(fn () => $dbForProject->getDocument('databases', $databaseId));
         if ($database->isEmpty()) {
@@ -89,13 +91,18 @@ class Delete extends CollectionDelete
         );
 
         if ($dependencies['hasDependencies'] && !$force) {
+            $projectId = $project->getId();
+            $region = $project->getAttribute('region', 'default');
+
             $exception = new Exception(Exception::RESOURCE_DELETE_CONFLICT);
             $exception->setContext('functions', $dependencies['functions']);
 
             foreach ($dependencies['functions'] as $function) {
+                $functionId = $function['id'];
+                $functionUrl = "/console/project-{$region}-{$projectId}/functions/function-{$functionId}";
                 $exception->addCTA(
-                    label: 'View Function: ' . ($function['name'] ?: $function['id']),
-                    url: '/functions/' . $function['id']
+                    label: 'View Function: ' . ($function['name'] ?: $functionId),
+                    url: $functionUrl
                 );
             }
 
