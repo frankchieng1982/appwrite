@@ -1476,6 +1476,19 @@ Http::error()
             'type' => $type,
         ];
 
+        if (method_exists($error, 'getCTAs')) {
+            $ctas = $error->getCTAs();
+            if (!empty($ctas)) {
+                $output['ctas'] = $ctas;
+            }
+        }
+        if (method_exists($error, 'getContext')) {
+            $context = $error->getContext();
+            if (!empty($context)) {
+                $output['context'] = $context;
+            }
+        }
+
         // Add CORS headers to error responses so browsers can read the error.
         // Wrapped in try-catch: if the error itself is a DB failure, resolving
         // the cors resource (which depends on rule -> DB) would cascade.
