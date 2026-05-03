@@ -1423,4 +1423,9 @@ return [
         'description' => 'The maximum number of mock phones for this project has been reached.',
         'code' => 400,
     ],
+    Exception::RESOURCE_DELETE_CONFLICT => [
+        'name' => Exception::RESOURCE_DELETE_CONFLICT,
+        'description' => 'Cannot delete resource because it is referenced by one or more functions. Use the force parameter to delete anyway.',
+        'code' => 409,
+    ],
 ];

@@ -5,6 +5,7 @@ namespace Appwrite\Platform\Modules\Storage\Http\Buckets;
 use Appwrite\Event\Delete as DeleteEvent;
 use Appwrite\Event\Event;
 use Appwrite\Extend\Exception;
+use Appwrite\Functions\DependencyChecker;
 use Appwrite\SDK\AuthType;
 use Appwrite\SDK\ContentType;
 use Appwrite\SDK\Method;
@@ -14,6 +15,7 @@ use Utopia\Database\Database;
 use Utopia\Database\Validator\UID;
 use Utopia\Platform\Action;
 use Utopia\Platform\Scope\HTTP;
+use Utopia\Validator\Boolean;
 
 class Delete extends Action
 {
@@ -51,6 +53,7 @@ class Delete extends Action
                 contentType: ContentType::NONE
             ))
             ->param('bucketId', '', new UID(), 'Bucket unique ID.')
+            ->param('force', false, new Boolean(), 'Force deletion even if there are functions subscribed to events from this bucket.', true)
             ->inject('response')
             ->inject('dbForProject')
             ->inject('queueForDeletes')
@@ -60,6 +63,7 @@ class Delete extends Action
 
     public function action(
         string $bucketId,
+        bool $force,
         Response $response,
         Database $dbForProject,
         DeleteEvent $queueForDeletes,
@@ -69,6 +73,23 @@ class Delete extends Action
 
         if ($bucket->isEmpty()) {
             throw new Exception(Exception::STORAGE_BUCKET_NOT_FOUND);
+        }
+
+        $dependencyChecker = new DependencyChecker();
+        $dependencies = $dependencyChecker->checkBucketDeletionDependencies($bucketId, $dbForProject);
+
+        if ($dependencies['hasDependencies'] && !$force) {
+            $exception = new Exception(Exception::RESOURCE_DELETE_CONFLICT);
+            $exception->setContext('functions', $dependencies['functions']);
+
+            foreach ($dependencies['functions'] as $function) {
+                $exception->addCTA(
+                    label: 'View Function: ' . ($function['name'] ?: $function['id']),
+                    url: '/functions/' . $function['id']
+                );
+            }
+
+            throw $exception;
         }
 
         if (!$dbForProject->deleteDocument('buckets', $bucketId)) {
